@@ -76,6 +76,49 @@ def test_pipeline_end_to_end_and_idempotent(patched) -> None:
     assert files["meta.json"]["latest_actual_ts_utc"] == "2026-10-05T10:00:00Z"
 
 
+def stale_carbon(start, end, chunk_days=30):
+    """Actuals stop three days before NOW, as in the 2026-12-19 to 2026-12-22 NESO outage."""
+    df = fake_carbon(start, end, chunk_days)
+    df.loc[df["from_utc"] >= LAST_ACTUAL - pd.Timedelta(days=3), "ci_actual"] = np.nan
+    return df
+
+
+def test_stale_actuals_publish_neso_only_anchored_at_now(patched, monkeypatch) -> None:
+    monkeypatch.setattr(pipeline, "fetch_carbon_actuals", stale_carbon)
+    report = pipeline.run_pipeline(NOW, include_chronos=False)
+    assert report.ok == ["neso"], report.failed
+    assert report.run_id == "20261005T12"  # anchored at the current hour, not the stale origin
+    assert "degraded" in report.note and "75h old" in report.note
+    assert set(report.skipped) == {"snaive_24", "snaive_168", "ets", "sarimax_wx", "ucm_wx", "prophet_wx"}
+    assert all("stale" in reason for reason in report.skipped.values())
+    fc = json.loads((patched / "app_data" / "latest_forecast.json").read_text())
+    assert fc["issued_at_utc"] == "2026-10-05T12:00:00Z"
+    assert [s["model"] for s in fc["series"]] == ["neso"]
+    assert len(fc["series"][0]["points"]) == 48
+
+
+def test_stale_actuals_and_no_neso_forecast_exits_cleanly(patched, monkeypatch) -> None:
+    monkeypatch.setattr(pipeline, "fetch_carbon_actuals", stale_carbon)
+
+    def no_neso(now):
+        raise RuntimeError("NESO API unavailable")
+
+    monkeypatch.setattr(pipeline, "fetch_neso_forward_forecast", no_neso)
+    report = pipeline.run_pipeline(NOW, include_chronos=False)  # must not raise
+    assert report.ok == []
+    assert "degraded" in report.note and "untouched" in report.note
+    assert not (patched / "app_data" / "latest_forecast.json").exists()  # nothing stale published
+
+
+def test_refresh_failure_exits_cleanly(patched, monkeypatch) -> None:
+    def down(start, end, chunk_days=30):
+        raise RuntimeError("GET https://api.carbonintensity.org.uk failed after 4 tries")
+
+    monkeypatch.setattr(pipeline, "fetch_carbon_actuals", down)
+    report = pipeline.run_pipeline(NOW, include_chronos=False)
+    assert report.ok == [] and "degraded" in report.note
+
+
 def test_observations_missing_a_column_are_rebuilt(patched) -> None:
     pipeline.run_pipeline(NOW, include_chronos=False)
     path = patched / "parquet" / "observations.parquet"

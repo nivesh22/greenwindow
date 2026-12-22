@@ -14,6 +14,12 @@ Format:
 
 ---
 
+## 2026-12-22 - NESO outage degradation
+- Context: the NESO Carbon Intensity API published no actuals from 2026-12-19 18:00 UTC to 2026-12-22 05:00 UTC. The origin stayed frozen at the hour after the last actual, every model and the NESO forward forecast failed to cover that stale window, and each scheduled run raised "every model failed", failing the workflow and emailing the owner. No data was published for days. After actuals resumed, the multi-day gap inside every model's training window kept all own models failing, leaving a NESO-only forecast.
+- Decision: if the latest actual is older than `stale_actuals_h` (12 h, config/settings.yaml), own models are skipped with a stated reason and only the NESO forward forecast is published, anchored at the current hour. If that also fails, or the observation refresh fails after retries, the run logs a degraded note, exits cleanly, and leaves previously published files untouched. `prepare_history` now falls back to the clean segment after the last long gap when at least 14 days remain, instead of failing for the whole 28/56-day window; shorter post-gap segments still raise, so that model is skipped with a reason.
+- Reason: an upstream outage is not a code failure and must not fail the workflow or freeze the site; the operator forecast is the honest fallback, and models should resume as soon as enough clean history exists.
+- Spec sections affected: 4.2, 6.6, 9. JSON contract unchanged.
+
 ## 2026-10-17 — Website redesign (design system, fonts, leaderboard precision)
 - **Why:** the owner found the UI "silly": broken chart axis labels (an hour shown as a date, e.g. "Sat, 07"), the "now" label colliding with the y-axis, leaderboard ratio metrics rounded to one decimal (WQL 0.087 shown as 0.100), a lopsided Plan a job layout, and the default Vite favicon.
 - **Design system:** `design-system/greenwindow/MASTER.md` (from the ui-ux-pro-max skill, curated). Semantic colour tokens (`canvas`, `surface`, `line`, `ink`, `accent`) in `web/src/index.css`, switching on the OS light/dark setting. Components use the tokens, not `stone-*` light/dark pairs.

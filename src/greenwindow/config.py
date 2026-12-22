@@ -23,6 +23,7 @@ class Settings:
     bootstrap_days: int
     carbon_chunk_days: int
     max_interp_gap_h: int
+    stale_actuals_h: int
     wind_unit: str
     cron_minute: int
 

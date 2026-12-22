@@ -2,6 +2,12 @@
 
 Origin choice: the forecast origin is the hour after the latest actual (not the wall-clock hour), so no
 model ever needs imputed trailing values. `run_id` is that origin hour. See docs/decisions.md.
+
+Outage behaviour: if the latest actual is older than `stale_actuals_h` (a NESO actuals outage, as on
+2026-12-19 to 2026-12-22), own models are skipped and only the NESO forward forecast is published,
+anchored at the current hour so the site stays fresh. If that also fails, the run exits cleanly and
+leaves the previously published files untouched. An upstream fetch failure during refresh does the same.
+A stale-data run must never fail the workflow.
 """
 
 from __future__ import annotations
@@ -40,6 +46,7 @@ class RunReport:
     failed: dict[str, str] = field(default_factory=dict)
     skipped: dict[str, str] = field(default_factory=dict)
     seconds: dict[str, float] = field(default_factory=dict)
+    note: str = ""  # set on a degraded (outage) run; empty on a normal run
 
 
 def models_meta(settings: Settings, include_chronos: bool = True) -> list[dict[str, Any]]:
@@ -115,11 +122,28 @@ def run_pipeline(now: datetime, include_chronos: bool = True) -> RunReport:
     now_ts = pd.Timestamp(now).tz_convert("UTC").floor("h")
     report = RunReport()
 
-    obs, wx = refresh_observations(now_ts, settings)
-    origin = obs["ci_actual"].last_valid_index() + pd.Timedelta(hours=1)
+    try:
+        obs, wx = refresh_observations(now_ts, settings)
+    except RuntimeError as e:  # upstream fetch failed after retries: keep the last published files
+        report.run_id = run_id_for(now_ts)
+        report.note = f"degraded: observation refresh failed ({e}); previous published files left untouched"
+        log.warning(report.note)
+        return report
+    latest_actual = obs["ci_actual"].last_valid_index()
+    age_h = (now_ts - latest_actual).total_seconds() / 3600
+    stale = age_h > settings.stale_actuals_h
+    # Stale actuals: anchor at the current hour for the NESO forward forecast instead of forecasting
+    # from days in the past, which no model or forward forecast can cover.
+    origin = now_ts if stale else latest_actual + pd.Timedelta(hours=1)
     run_id = report.run_id = run_id_for(origin)
     horizon, q = settings.horizon_h, settings.quantiles
     log.info("run %s: %d observation rows up to %s", run_id, len(obs), obs.index.max())
+    if stale:
+        report.note = (
+            f"degraded: latest actual {latest_actual} is {age_h:.0f}h old "
+            f"(threshold {settings.stale_actuals_h}h); publishing NESO forward forecast only"
+        )
+        log.warning(report.note)
 
     fut = wx.reindex(future_index(origin, horizon))
     fut["is_bank_holiday"] = bank_holiday_flag(fut.index)
@@ -133,6 +157,9 @@ def run_pipeline(now: datetime, include_chronos: bool = True) -> RunReport:
         report.failed["neso"] = f"{type(e).__name__}: {e}"
 
     for model in live_models(settings, include_chronos):
+        if stale:
+            report.skipped[model.name] = f"actuals stale ({age_h:.0f}h old); NESO only this run"
+            continue
         if model.uses_covariates and not covariates_ok:
             report.skipped[model.name] = "weather forecast shorter than horizon"
             continue
@@ -146,6 +173,11 @@ def run_pipeline(now: datetime, include_chronos: bool = True) -> RunReport:
         report.seconds[model.name] = round(time.perf_counter() - t0, 2)
 
     if not new_rows:
+        if stale:
+            # Full outage: exit cleanly, no stale overwrite, no workflow failure email.
+            report.note += "; NESO forward forecast also unavailable, previous published files left untouched"
+            log.warning(report.note)
+            return report
         raise RuntimeError(f"every model failed: {report.failed}")
 
     old = store.read_table("forecast_snapshots")
@@ -179,6 +211,8 @@ def main() -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
             f.write(f"### Run {report.run_id}\n\n- ok: {', '.join(report.ok)}\n")
+            if report.note:
+                f.write(f"- {report.note}\n")
             for k, v in {**report.failed, **report.skipped}.items():
                 f.write(f"- {k}: {v}\n")
     return 0
