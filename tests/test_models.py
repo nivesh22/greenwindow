@@ -89,6 +89,23 @@ def test_long_gap_makes_model_fail() -> None:
         run(m, gappy)
 
 
+def test_old_long_gap_falls_back_to_post_gap_history() -> None:
+    """A multi-day outage weeks ago must not disable models for the whole window (2026-12 NESO outage)."""
+    from greenwindow.models.base import prepare_history
+
+    gappy = OBS.copy()
+    gap_end = ORIGIN - pd.Timedelta(days=20)
+    gappy.loc[gap_end - pd.Timedelta(hours=60) : gap_end, "ci_actual"] = np.nan
+    history = gappy.loc[gappy.index < ORIGIN, ["ci_actual", "temp_c", "wind_cf", "solar_wm2", "is_bank_holiday"]]
+    prepared = prepare_history(history, window_hours=56 * 24, max_gap_h=3)
+    assert prepared.index.min() > gap_end
+    assert len(prepared) >= 14 * 24
+    assert not prepared.isna().any().any()
+    m = next(x for x in MODELS if x.name == "snaive_24")
+    fc = run(m, gappy)
+    assert fc.index.equals(future_index(ORIGIN, H)) and not fc.isna().any().any()
+
+
 def test_validate_forecast_rejects_crossing_and_sorts_tiny() -> None:
     idx = future_index(ORIGIN, H)
     fc = pd.DataFrame({"mean": 1.0, "q0.1": 1.0, "q0.5": 2.0, "q0.9": 3.0}, index=idx)

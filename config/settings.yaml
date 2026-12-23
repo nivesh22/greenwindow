@@ -8,5 +8,6 @@ recent_refresh_days: 7         # 4.2 step 1: actuals re-fetched each run (revisi
 bootstrap_days: 400            # T4: history to build on first run (>= 12 months)
 carbon_chunk_days: 30          # V1: API accepts <= 30 days per request
 max_interp_gap_h: 3            # Section 9: interpolate gaps up to this length for model input
+stale_actuals_h: 12            # actuals older than this: publish NESO only, skip own models, never fail the run
 wind_unit: "m/s"               # V4: requested with wind_speed_unit=ms
 cron_minute: 17                # T11: never :00
