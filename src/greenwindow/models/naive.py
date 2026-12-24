@@ -32,7 +32,9 @@ class SeasonalNaive:
     ) -> pd.DataFrame:
         """y[T+h] = y[T+h-k*m], k = ceil(h/m). Intervals: empirical quantiles of lag-m differences in the window,
         scaled by sqrt(k) for forecasts k seasons ahead (as for a seasonal random walk)."""
-        y = prepare_history(history, self.window_hours, self.max_gap_h)[TARGET].to_numpy()
+        # Post-outage, only two seasons of clean history are required: snaive_24
+        # recovers ~2 days after actuals resume, snaive_168 after ~2 weeks.
+        y = prepare_history(history, self.window_hours, self.max_gap_h, min_hours=2 * self.period)[TARGET].to_numpy()
         m = self.period
         if len(y) < 2 * m:
             raise ValueError(f"{self.name} needs at least {2 * m} hours of history")

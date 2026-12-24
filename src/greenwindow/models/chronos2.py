@@ -61,7 +61,9 @@ class Chronos2:
     def forecast(
         self, history: pd.DataFrame, future_covariates: pd.DataFrame | None, horizon: int, quantiles: Sequence[float]
     ) -> pd.DataFrame:
-        h = prepare_history(history, self.window_hours, self.max_gap_h)
+        # Foundation model: short context is usable, so it recovers ~2 days
+        # after an actuals outage instead of waiting for a clean fortnight.
+        h = prepare_history(history, self.window_hours, self.max_gap_h, min_hours=48)
         context = _long(h, target=True, covariates=self.with_covariates)
         future = None
         if self.with_covariates:

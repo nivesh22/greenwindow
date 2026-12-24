@@ -33,7 +33,9 @@ class ETS:
         self, history: pd.DataFrame, future_covariates: pd.DataFrame | None, horizon: int, quantiles: Sequence[float]
     ) -> pd.DataFrame:
         # A RangeIndex Series, not an ndarray: statsmodels 0.15 ETS get_prediction fails on bare arrays.
-        y = prepare_history(history, self.window_hours, self.max_gap_h)[TARGET].reset_index(drop=True)
+        y = prepare_history(history, self.window_hours, self.max_gap_h, min_hours=2 * self.season)[TARGET].reset_index(
+            drop=True
+        )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             fit = ETSModel(y, error="add", trend=None, seasonal="add", seasonal_periods=self.season).fit(
