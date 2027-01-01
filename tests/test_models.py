@@ -106,6 +106,21 @@ def test_old_long_gap_falls_back_to_post_gap_history() -> None:
     assert fc.index.equals(future_index(ORIGIN, H)) and not fc.isna().any().any()
 
 
+def test_recent_long_gap_short_history_models_recover() -> None:
+    """Dec 2026 outage shape: 59h gap ending ~2 days before origin. Daily models
+    (snaive_24, ets) must run on the ~49h clean segment; weekly/classical wait."""
+    gappy = OBS.copy()
+    gap_end = ORIGIN - pd.Timedelta(hours=49)
+    gappy.loc[gap_end - pd.Timedelta(hours=59) : gap_end, "ci_actual"] = np.nan
+    for name in ("snaive_24", "ets"):
+        m = next(x for x in MODELS if x.name == name)
+        fc = run(m, gappy)
+        assert fc.index.equals(future_index(ORIGIN, H)) and not fc.isna().any().any(), name
+    m = next(x for x in MODELS if x.name == "snaive_168")
+    with pytest.raises(ValueError, match="clean history"):
+        run(m, gappy)
+
+
 def test_validate_forecast_rejects_crossing_and_sorts_tiny() -> None:
     idx = future_index(ORIGIN, H)
     fc = pd.DataFrame({"mean": 1.0, "q0.1": 1.0, "q0.5": 2.0, "q0.9": 3.0}, index=idx)
